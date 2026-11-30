@@ -1,5 +1,5 @@
 #!/bin/sh
-# git-governance kit self-test 1.0.
+# git-governance self-test 1.1: the hook kit and adopt.sh.
 # USAGE:  sh tests/selftest.sh
 # OUTPUT: one PASS or FAIL line per case; exit 1 if any case fails.
 # Builds throwaway repositories under a temporary directory (honours TMPDIR) and runs
@@ -7,6 +7,7 @@
 # is exercised, so a hook that can only say yes fails here.
 
 kit=$(cd "$(dirname "$0")/../kit/githooks" && pwd)
+gov=$(cd "$(dirname "$0")/.." && pwd)
 work=$(mktemp -d)
 fails=0
 bs='\'
@@ -141,6 +142,73 @@ printf '%s\n' '^doc\.txt:' > .githooks/safety-allow
 git add doc.txt .githooks/safety-allow
 git commit -q -m "Add an allowed example path"
 label="allow-listed line is pushed";          expect_ok   git push origin HEAD
+
+# ---- adopt.sh ----
+adopt() { sh "$gov/tools/adopt.sh" "$@"; }
+nothing_staged() { [ -z "$(git -C "$1" diff --cached --name-only)" ]; }
+conf_has() { grep -Fqx -- "$2" "$1/.githooks/governance.conf"; }
+ws="$work/ws"
+mkdir "$ws" "$ws/fresh" "$ws/bare-folder"
+git init -q "$ws/idsrc"
+git -C "$ws/idsrc" config user.name selftest
+git -C "$ws/idsrc" config user.email 1+selftest@users.noreply.github.com
+
+why="no repo-local identity"
+label="adopt refuses a folder with no identity to use";  expect_fail adopt "$ws/bare-folder"
+label="a refused adopt wrote nothing";                   expect_ok   test ! -e "$ws/bare-folder/.git" -a ! -e "$ws/bare-folder/.githooks"
+
+label="adopt sets up a folder that is not a repository"; expect_ok   adopt "$ws/fresh" --identity-from "$ws/idsrc" --publishes
+cd "$ws/fresh" || exit 2
+git config commit.gpgsign false
+label="it is on main with the copied identity";          expect_ok   test "$(git symbolic-ref --short HEAD)/$(git config --local user.email)" = "main/1+selftest@users.noreply.github.com"
+label="its hooks are on";                                expect_ok   test "$(git config --local core.hooksPath)" = .githooks
+label="its settings say a push publishes";               expect_ok   conf_has . publishes=true
+label="its adoption point is root";                      expect_ok   conf_has . adopted=root
+label="its profile and .gitattributes exist";            expect_ok   test -f docs/GOVERNANCE.md -a -f .gitattributes
+label="the profile says a push publishes";               expect_ok   grep -q '^| A push publishes | Yes |$' docs/GOVERNANCE.md
+label="adopt staged nothing";                            expect_ok   nothing_staged .
+why="unknown revision\|Needed a single revision\|bad revision\|ambiguous argument"
+label="adopt committed nothing";                         expect_fail git rev-parse --verify HEAD
+git add .gitattributes .githooks docs/GOVERNANCE.md
+printf '%s\n' "$(printf '%073d' 0 | tr 0 x)" > "$work/message.txt"
+why="commit-msg:"
+label="its first commit is checked by the hook";         expect_fail git commit -q -F "$work/message.txt"
+label="a good first commit is accepted";                 expect_ok   git commit -q -m "Add the governance profile and hooks"
+git commit -q --no-verify --allow-empty -m "$(printf '%073d' 0 | tr 0 x)"
+why="1 commit(s) since adoption that the hook would refuse"
+label="the audit checks a root adoption from the start"; expect_ok   sh -c "sh '$gov/tools/audit.sh' '$ws' | grep -q -- '$why'"
+
+why="looks adopted already"
+label="adopt refuses a repository adopted already";      expect_fail adopt "$ws/fresh"
+
+git init -q "$ws/old"
+cd "$ws/old" || exit 2
+git config user.name selftest
+git config user.email 1+selftest@users.noreply.github.com
+git config commit.gpgsign false
+git config core.autocrlf false
+echo one > a.txt
+git add a.txt
+git commit -q -m "Add the first file"
+head=$(git rev-parse HEAD)
+label="adopt sets up a repository with history";         expect_ok   adopt "$ws/old" --bytes --id-regex '^T[0-9][0-9]: '
+label="its adoption point is the commit before";         expect_ok   conf_has . "adopted=$head"
+label="its id scheme is recorded as given";              expect_ok   conf_has . 'id_regex=^T[0-9][0-9]: '
+label="its line endings are byte-faithful";              expect_ok   grep -qx '\* -text' .gitattributes
+label="adopt staged nothing there either";               expect_ok   nothing_staged .
+label="and made no commit";                              expect_ok   test "$(git rev-parse HEAD)" = "$head"
+
+git init -q "$ws/own"
+cd "$ws/own" || exit 2
+git config user.name selftest
+git config user.email 1+selftest@users.noreply.github.com
+git config core.hooksPath tools/githooks
+label="adopt accepts a repository with its own hooks";   expect_ok   adopt "$ws/own"
+label="it keeps them and gets only a profile";           expect_ok   test "$(git config --local core.hooksPath)" = tools/githooks -a ! -e .githooks -a -f docs/GOVERNANCE.md
+
+mkdir "$ws/old/sub"
+why="inside another repository"
+label="adopt refuses a folder inside a repository";      expect_fail adopt "$ws/old/sub" --identity-from "$ws/idsrc"
 
 cd / && rm -rf "$work"
 echo

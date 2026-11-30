@@ -10,29 +10,48 @@ Status: baseline version 1.0, ratified 2026-11-29. Kit version 1.0.
 | `BASELINE.md` | The thirteen rules, the settings they leave open, and the exception procedure for rewriting pushed history |
 | `PROFILE_TEMPLATE.md` | The page a repository carries to adopt the baseline |
 | `kit/githooks/` | The hooks, copied whole into an adopting repository |
+| `tools/adopt.sh` | Sets a new or existing repository up to follow the baseline |
 | `tools/audit.sh` | Read-only report on every git repository in a workspace |
-| `tests/selftest.sh` | Runs the hooks through real commits and pushes in throwaway repositories |
+| `tests/selftest.sh` | Runs the hooks and `adopt.sh` through real commits and pushes in throwaway repositories |
 
 ## Adopting it in a repository
 
-1. Copy `kit/githooks/` into the repository as `.githooks/`.
-2. Edit `.githooks/governance.conf`: the id scheme if there is one, `attribution`,
-   `publishes`, and `adopted` set to the commit that precedes adoption.
-3. Copy `PROFILE_TEMPLATE.md` to `docs/GOVERNANCE.md` and fill in the table.
-4. Make sure `.gitattributes` states the line-ending policy. The hooks need LF.
-5. Commit those files, then switch the hooks on in this clone:
-   `git config core.hooksPath .githooks`. That setting is local, so every new clone
-   repeats this step.
-6. Where a push publishes, run `sh .githooks/public-safety.sh` once before the first
-   push and settle each finding: fix it, or add a line to `.githooks/safety-allow` with
-   the reason beside it in the profile.
+    sh tools/adopt.sh <repo-dir> [--publishes] [--bytes] [--attribution]
+                      [--id-regex <ere>] [--identity-from <other-repo-dir>]
 
-A repository that already has working hooks keeps them. It adopts by carrying a profile
-and meeting the rules; the audit lists its hooks as `own`.
+`<repo-dir>` is a repository, or a folder that is not one yet, which is initialised on
+`main`. The script checks first and writes only if every check passes. It then:
+
+- copies the repo-local identity of another repository, if this one has none;
+- writes `.gitattributes` if there is none (`--bytes` for byte-faithful, LF otherwise);
+- copies `kit/githooks/` to `.githooks/`, fills in `governance.conf` and switches the
+  hooks on. `adopted` is the current head, or `root` in a repository with no commit
+  yet, in which case every commit is checked;
+- writes `docs/GOVERNANCE.md` from the template with the rows it can fill;
+- with `--publishes`, runs the public-safety scan over the current head and lists what
+  to settle before the next push.
+
+It never stages, commits or pushes: baseline rule 4 applies to it too. It ends by
+printing the commands that remain. What is left for a person or an agent:
+
+1. Fill in the empty rows of `docs/GOVERNANCE.md`: who commits, the commit unit, the
+   gate command, who pushes.
+2. Stage the new files by path and commit them.
+3. Settle each scan finding: fix the file, or add a line to `.githooks/safety-allow`
+   with the reason beside it in the profile.
+4. In a repository whose changes go through plans, take this one through the plan that
+   will own `.githooks/` and `docs/GOVERNANCE.md`.
+
+A repository that already has working hooks keeps them: the script leaves
+`core.hooksPath` alone and writes only the profile, and the audit lists its hooks as
+`own`. A repository that already has `.githooks/` is refused, and nothing is written.
+
+`core.hooksPath` is a local setting, so every new clone needs
+`git config core.hooksPath .githooks` run once.
 
 ## Running the checks
 
-    sh tests/selftest.sh              # the kit refuses what it says it refuses
+    sh tests/selftest.sh              # the kit and adopt.sh do what they say, 57 cases
     sh tools/audit.sh                 # every repository beside this one
     sh tools/audit.sh /path/to/dir    # every repository in another folder
 

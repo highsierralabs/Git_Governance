@@ -57,7 +57,9 @@ for d in "$root"/*/; do
     if [ "$hooks" = kit/githooks ]; then
       : # the kit's own repository runs the template settings; there is no adoption point
     elif [ -n "$adopted" ]; then
-      bad=$( (cd "$d" && sh "$hooks/check-commit-msg.sh" --range "$adopted..HEAD") | cut -d: -f1 | sort -u | wc -l | tr -d ' ')
+      range="$adopted..HEAD"
+      [ "$adopted" = root ] && range=HEAD   # adopted before its first commit: check them all
+      bad=$( (cd "$d" && sh "$hooks/check-commit-msg.sh" --range "$range" 2>/dev/null) | cut -d: -f1 | sort -u | wc -l | tr -d ' ')
       [ "$bad" -gt 0 ] && note "$bad commit(s) since adoption that the hook would refuse"
     else
       note "kit present but governance.conf has no adopted= commit"
