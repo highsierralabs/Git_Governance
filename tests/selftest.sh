@@ -1,0 +1,148 @@
+#!/bin/sh
+# git-governance kit self-test 1.0.
+# USAGE:  sh tests/selftest.sh
+# OUTPUT: one PASS or FAIL line per case; exit 1 if any case fails.
+# Builds throwaway repositories under a temporary directory (honours TMPDIR) and runs
+# the real hooks through real commits and pushes. Every refusal the hooks claim to make
+# is exercised, so a hook that can only say yes fails here.
+
+kit=$(cd "$(dirname "$0")/../kit/githooks" && pwd)
+work=$(mktemp -d)
+fails=0
+bs='\'
+
+ok()  { echo "PASS  $1"; }
+bad() { echo "FAIL  $1"; fails=$((fails + 1)); }
+expect_ok()   { if "$@" >/dev/null 2>&1; then ok "$label"; else bad "$label"; fi; }
+expect_fail() { # the command must fail AND print the refusal text in $why
+  if out=$("$@" 2>&1); then bad "$label"; return; fi
+  if printf '%s\n' "$out" | grep -q -- "$why"; then ok "$label"; else bad "$label (failed, but not with: $why)"; fi
+}
+
+newrepo() { # newrepo <name>: a repository with the kit active and one pushed commit
+  git init -q --bare "$work/$1.git"
+  git init -q "$work/$1"
+  cd "$work/$1" || exit 2
+  git config user.name selftest
+  git config user.email selftest@example.invalid
+  git config commit.gpgsign false
+  git config core.autocrlf false
+  cp -r "$kit" .githooks
+  git config core.hooksPath .githooks
+  git remote add origin "$work/$1.git"
+  echo one > a.txt
+  git add a.txt .githooks
+  git commit -q -m "Add the first file"
+  git push -q -u origin HEAD 2>/dev/null
+}
+
+setconf() { # setconf <key> <value>
+  sed "s|^$1=.*|$1=$2|" .githooks/governance.conf > .githooks/governance.conf.new
+  mv .githooks/governance.conf.new .githooks/governance.conf
+}
+
+commit() { # commit <message>: a new change committed with that message
+  echo "$1" >> a.txt
+  git add a.txt
+  printf '%s\n' "$1" > "$work/message.txt"
+  git commit -q -F "$work/message.txt"
+}
+
+# ---- commit-msg ----
+newrepo msg
+why="commit-msg:"
+label="plain subject is accepted";            expect_ok   commit "Add a second line"
+label="subject and body are accepted";        expect_ok   commit "Add a third line
+
+The body explains why."
+label="non-ASCII byte is refused";            expect_fail commit "$(printf 'Add a dash \342\200\224 here')"
+git reset -q
+label="tab is refused";                       expect_fail commit "$(printf 'Add a\ttab')"
+git reset -q
+label="73-character subject is refused";      expect_fail commit "$(printf '%073d' 0 | tr 0 x)"
+git reset -q
+label="72-character subject is accepted";     expect_ok   commit "$(printf '%072d' 0 | tr 0 x)"
+label="non-blank line 2 is refused";          expect_fail commit "Add a line
+and continue on line 2"
+git reset -q
+label="AI trailer is refused when off";       expect_fail commit "Add a line
+
+Co-Authored-By: Claude <noreply@anthropic.com>"
+git reset -q
+label="human co-author is accepted";          expect_ok   commit "Add a line with a colleague
+
+Co-Authored-By: A Colleague <colleague@example.invalid>"
+setconf attribution on
+label="AI trailer is accepted when on";       expect_ok   commit "Add a line with a trailer
+
+Co-Authored-By: Claude <noreply@anthropic.com>"
+setconf id_regex '^T[0-9][0-9]: '
+label="missing id is refused when required";  expect_fail commit "Add a line with no id"
+git reset -q
+label="id is accepted when required";         expect_ok   commit "T07: add a line with its id"
+label="revert subject is exempt from the id"; expect_ok   commit 'Revert "T07: add a line with its id"'
+label="range audit finds nothing to refuse";  expect_ok   sh .githooks/check-commit-msg.sh --range HEAD~2..HEAD
+git commit -q --no-verify --allow-empty -m "Slip past the hook with no id"
+why="must match"
+label="range audit sees a bypassed commit";   expect_fail sh .githooks/check-commit-msg.sh --range HEAD~1..HEAD
+
+# ---- pre-push: history and tags ----
+newrepo push
+why="pre-push REJECT"
+commit "Add a second line"
+label="fast-forward push is accepted";        expect_ok   git push origin HEAD
+git commit -q --amend -m "Rewrite a pushed commit"
+label="force-push of a rewrite is refused";   expect_fail git push --force origin HEAD
+git reset -q --hard '@{u}'
+git branch side
+git push -q origin side 2>/dev/null
+label="branch deletion is refused";           expect_fail git push origin --delete side
+git tag light
+label="lightweight tag is refused";           expect_fail git push origin light
+git tag -a v1.0.0 -m "Release 1.0.0"
+label="annotated tag is accepted";            expect_ok   git push origin v1.0.0
+commit "Add a third line"
+git tag -f -a v1.0.0 -m "Release 1.0.0 again" >/dev/null
+label="moved tag is refused";                 expect_fail git push --force origin v1.0.0
+
+# ---- pre-push: public-safety scan ----
+newrepo scan
+why="public-safety: leak.txt:1"
+setconf publishes true
+git add .githooks/governance.conf
+git commit -q -m "Mark this repository as publishing"
+label="clean tree is pushed";                 expect_ok   git push origin HEAD
+
+leak() { # leak <label-text> <content>: commit the content, expect the push refused, then revert
+  printf '%s\n' "$2" > leak.txt
+  git add leak.txt
+  git commit -q -m "Add a file that must not be published"
+  label="$1 is refused"
+  expect_fail git push origin HEAD
+  git reset -q --hard HEAD~1
+}
+leak "Windows user-home path" "see C:${bs}Users${bs}someone${bs}notes.txt"
+leak "escaped user-home path" "\"C:${bs}${bs}Users${bs}${bs}someone\""
+leak "macOS user-home path"   "open /Us""ers/someone/notes.txt"
+leak "tailnet name"           "http://box.example.ts"".net:5173"
+leak "tailnet address"        "ping 100.10""1.2.3"
+leak "hardware address"       "radio at AA:BB:CC:00"":11:22"
+leak "private key"            "-----BEGIN OPENSSH PRIV""ATE KEY-----"
+leak "credential"             "token gh""p_abcdefghijklmnopqrstuvwxyz0123"
+leak "this machine's name"    "served from $(hostname | tr 'A-Z' 'a-z')"
+
+printf '%s\n' "ordinary text, version 100.2.3.4, time 12:30:45" > fine.txt
+git add fine.txt
+git commit -q -m "Add an ordinary file"
+label="ordinary text is pushed";              expect_ok   git push origin HEAD
+
+printf '%s\n' "open /Us""ers/someone/notes.txt" > doc.txt
+printf '%s\n' '^doc\.txt:' > .githooks/safety-allow
+git add doc.txt .githooks/safety-allow
+git commit -q -m "Add an allowed example path"
+label="allow-listed line is pushed";          expect_ok   git push origin HEAD
+
+cd / && rm -rf "$work"
+echo
+if [ "$fails" -eq 0 ]; then echo "selftest: PASS"; else echo "selftest: FAIL ($fails)"; fi
+[ "$fails" -eq 0 ]
