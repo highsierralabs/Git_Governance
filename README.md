@@ -3,16 +3,16 @@
 One set of git rules for a workspace of unrelated repositories, the hooks that enforce
 the parts a machine can check, and an audit that shows where each repository stands.
 
-Status: baseline version 1.0, ratified 2026-11-29. Kit version 1.0.
+Status: baseline version 1.1, ratified 2026-12-01. Kit version 1.0. Audit version 1.1.
 
 | Path | What it is |
 |---|---|
-| `BASELINE.md` | The thirteen rules, the settings they leave open, and the exception procedure for rewriting pushed history |
+| `BASELINE.md` | The thirteen rules, the rules for parallel work, the settings they leave open, and the exception procedure for rewriting pushed history |
 | `PROFILE_TEMPLATE.md` | The page a repository carries to adopt the baseline |
 | `kit/githooks/` | The hooks, copied whole into an adopting repository |
 | `tools/adopt.sh` | Sets a new or existing repository up to follow the baseline |
-| `tools/audit.sh` | Read-only report on every git repository in a workspace |
-| `tests/selftest.sh` | Runs the hooks and `adopt.sh` through real commits and pushes in throwaway repositories |
+| `tools/audit.sh` | Read-only report on every git repository in a workspace, with its linked worktrees and unmerged branches |
+| `tests/selftest.sh` | Runs the hooks, `adopt.sh` and the audit's worktree report through real commits and pushes in throwaway repositories |
 
 ## Adopting it in a repository
 
@@ -51,7 +51,7 @@ A repository that already has working hooks keeps them: the script leaves
 
 ## Running the checks
 
-    sh tests/selftest.sh              # the kit and adopt.sh do what they say, 57 cases
+    sh tests/selftest.sh              # the kit, adopt.sh and the audit do what they say, 66 cases
     sh tools/audit.sh                 # every repository beside this one
     sh tools/audit.sh /path/to/dir    # every repository in another folder
 

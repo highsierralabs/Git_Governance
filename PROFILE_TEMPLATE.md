@@ -1,9 +1,11 @@
 # Repository governance
 
-This repository follows the git governance baseline, version 1.0
+This repository follows the git governance baseline, version 1.1
 (https://github.com/highsierralabs/Git_Governance/blob/main/BASELINE.md). Its thirteen
-rules apply as written. This page records the settings it leaves open and
-anything this repository adds.
+rules and its rules for parallel work apply as written. This page records the settings
+it leaves open and anything this repository adds. A repository that runs parallel work
+on task branches adds three rows: worktree location, task branch names, and whether
+task branches are pushed.
 
 | Setting | Value |
 |---|---|
@@ -18,6 +20,7 @@ anything this repository adds.
 | Who pushes, and when | |
 | A push publishes | |
 | Gate-then-amend | Off |
+| Parallel work | Shared tree |
 
 ## Hooks
 

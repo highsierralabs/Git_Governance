@@ -1,6 +1,8 @@
 # Git governance baseline
 
-Version 1.0, ratified 2026-11-29.
+Version 1.1, ratified 2026-12-01. Version 1.0 was ratified 2026-11-29; 1.1 adds the
+rules for parallel work and their four settings, and says in rule 3 who commits under
+each mode.
 
 This is the set of git rules common to every repository that adopts it. A repository
 adopts it by carrying a profile (see `PROFILE_TEMPLATE.md`) that fills in the settings
@@ -9,7 +11,9 @@ the rules leave open.
 The rules are the shared layer of RHACO-SOP-20260708-001 v4 (Git Repository Governance)
 and its Amendment A1, with the observatory-specific machinery removed. That SOP stays
 the authority for the RHACO repository; it is stricter than this baseline everywhere
-they overlap, so RHACO conforms without change.
+they overlap, so RHACO conforms without change. The rules for parallel work draw on
+RHACO-SOP-20260704-001 v3 (Branch-Worktree Patch Cycle), which stays the authority for
+code changes in the RHACO repository.
 
 A profile may tighten a rule or fill in a setting. It may loosen a rule only where the
 rule names a setting.
@@ -24,7 +28,9 @@ rule names a setting.
 
 3. **Who commits.** A commit is a deliberate act by a person or an agent closing a unit
    of work. The profile says whether an agent commits only on request or on its own at
-   closeout. When several agents work in parallel, one of them commits.
+   closeout. When several agents work in one working tree, one of them commits. In a
+   task-branch cycle each agent commits on its own branch and one integrator commits to
+   the default branch.
 
 4. **No automated commits.** No hook, script or scheduled task stages files or creates
    commits. Hooks validate only. Adds are path-scoped: no `git add -A`, `git add .` or
@@ -71,6 +77,46 @@ rule names a setting.
     classified before new work starts: someone's work in flight, a forgotten artifact,
     or a stray file. At closeout the tree is clean, or what remains is reported.
 
+## Parallel work
+
+A profile picks one of two modes. Both share the first two rules.
+
+1. **Disjoint paths.** Before parallel work starts, the orchestrator gives each agent a
+   set of paths no other agent holds. An agent writes only inside its set. A defect
+   found elsewhere is reported, not fixed.
+2. **Shared files serialize.** Manifests, lockfiles, configs and shared contracts have
+   one owner. A change to them is requested from that owner and is not made in
+   parallel.
+
+**Shared tree** (the default). All agents work in the one working tree.
+
+3. Only the committing agent runs git commands that write: `add`, `commit`, `stash`,
+   `reset`, `restore`, `checkout`, `clean`. The others do not touch the index or
+   anyone's working files through git.
+
+**Task branches.** Each agent works in its own linked worktree. This is a branch cycle
+in the sense of rule 2.
+
+4. The primary tree stays on the default branch.
+5. The integrator creates one branch and one worktree per task, named and placed as the
+   profile says. Two agents never share a worktree.
+6. An agent commits only on its own branch, in its own worktree. It does not merge,
+   tag, push or touch the default branch.
+7. Ignored files do not appear in a new worktree. The profile says how a worktree gets
+   its dependencies, and the task's gate must run the worktree's code, not the primary
+   tree's.
+8. Merges serialize. The integrator merges one finished branch at a time, in the
+   primary tree, with `--no-ff`, after that task's gate is green in its worktree.
+9. The gate runs again over the merged default branch before the next merge or a push.
+   A green worktree does not make a green merge.
+10. Task branches are not pushed unless the profile says so. A pushed branch falls
+    under rule 8 and is never deleted.
+11. At close each merged branch is removed with `git branch -d` and its worktree with a
+    plain `git worktree remove`. `git worktree list` shows only the primary tree, or
+    what remains is reported.
+12. Before the merge, a task is undone by removing its branch and worktree. After it,
+    by `git revert -m 1` on the merge commit.
+
 ## Settings a profile fills in
 
 | Setting | Rule | Default |
@@ -86,6 +132,12 @@ rule names a setting.
 | Who pushes, and when | 12 | The owner asks |
 | A push publishes | 12 | No |
 | Gate-then-amend | 11 | Off |
+| Parallel work | Parallel work | Shared tree |
+| Worktree location | Parallel work 5 | `.worktrees/<task>/`, gitignored |
+| Task branch names | Parallel work 5 | `task/<id>` |
+| Task branches pushed | Parallel work 10 | No |
+
+The last three apply only where parallel work runs on task branches.
 
 **Gate-then-amend** (Amendment A1 of the source SOP). Where it is on, the last commit
 before a push is gated over the committed tree, then amended while still unpushed, body
@@ -127,6 +179,7 @@ is approved on its own, and a shape that recurs means the practice behind it is 
 | 12 | `pre-push` hook, where the profile says a push publishes: scans the pushed tree |
 | 1, 10, 13, and whether hooks and a profile are present | `tools/audit.sh`, read-only, across the workspace |
 | 2, 3, 4, 5, 11 | Discipline. Nothing mechanical checks these. |
+| Parallel work | Discipline, with two aids. The hooks run in a linked worktree as they do in the primary tree. `tools/audit.sh` lists each repository's linked worktrees and the local branches not merged into the one checked out. |
 
 Hooks bind every tool that commits through git, whichever agent drives it. A hook
 bypass (`--no-verify`) is a finding to report, not a convenience. The audit shows

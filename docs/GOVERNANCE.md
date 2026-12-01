@@ -1,7 +1,8 @@
 # Repository governance
 
-This repository follows its own baseline, version 1.0 ([BASELINE.md](../BASELINE.md)).
-Its thirteen rules apply as written. This page records the settings it leaves open.
+This repository follows its own baseline, version 1.1 ([BASELINE.md](../BASELINE.md)).
+Its thirteen rules and its rules for parallel work apply as written. This page records
+the settings it leaves open.
 
 | Setting | Value |
 |---|---|
@@ -16,6 +17,7 @@ Its thirteen rules apply as written. This page records the settings it leaves op
 | Who pushes, and when | The owner asks |
 | A push publishes | Yes: the repository is public |
 | Gate-then-amend | Off |
+| Parallel work | Shared tree |
 
 ## Hooks
 

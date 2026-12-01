@@ -1,22 +1,44 @@
 #!/bin/sh
-# git-governance audit 1.0: read-only state of every git repository in a workspace.
+# git-governance audit 1.1: read-only state of every git repository in a workspace.
 # USAGE:  audit.sh [<workspace-dir>]     default: the folder that holds this repository
 # OUTPUT: one line per repository, then one indented line per finding. ASCII only.
 #         Exit 0 always: this reports, it does not gate.
 # Never fetches, stages, writes or commits. Ahead and behind counts are measured
 # against the last fetch, so a remote that moved since then is not seen.
+# A linked worktree is not a repository: it is listed under the repository it belongs
+# to, with the local branches not merged into the one checked out (parallel work 11).
 
 root=${1:-$(cd "$(dirname "$0")/../.." && pwd)}
+rootp=$(cd "$root" && pwd -P)
 noreply='^[0-9]+\+[A-Za-z0-9-]+@users\.noreply\.github\.com$'
 repos=0
 flagged=0
+linked=0
+nl='
+'
 
 for d in "$root"/*/; do
   d=${d%/}
   [ -e "$d/.git" ] || continue
-  repos=$((repos + 1))
   name=$(basename "$d")
   branch=$(git -C "$d" rev-parse --abbrev-ref HEAD 2>/dev/null)
+
+  # A folder whose git dir is not the common dir is a linked worktree of another tree.
+  gitdir=$(cd "$d" && cd "$(git rev-parse --git-dir 2>/dev/null)" 2>/dev/null && pwd -P)
+  common=$(cd "$d" && cd "$(git rev-parse --git-common-dir 2>/dev/null)" 2>/dev/null && pwd -P)
+  if [ -n "$gitdir" ] && [ "$gitdir" != "$common" ]; then
+    primary=$(git -C "$d" worktree list --porcelain | sed -n '1s/^worktree //p')
+    if [ "$(cd "$primary/.." 2>/dev/null && pwd -P)" = "$rootp" ]; then
+      linked=$((linked + 1))    # its repository is in this folder and lists it
+      continue
+    fi
+    printf '%-40s branch=%-20s linked worktree of %s\n' "$name" "$branch" "$primary"
+    dirty=$(git -C "$d" status --porcelain | wc -l | tr -d ' ')
+    [ "$dirty" -gt 0 ] && printf '    - %s uncommitted path(s) (rule 13)\n' "$dirty"
+    continue
+  fi
+
+  repos=$((repos + 1))
   findings=
 
   note() { findings="$findings    - $1
@@ -35,6 +57,36 @@ for d in "$root"/*/; do
 
   dirty=$(git -C "$d" status --porcelain | wc -l | tr -d ' ')
   [ "$dirty" -gt 0 ] && note "$dirty uncommitted path(s) (rule 13)"
+
+  top=$(git -C "$d" worktree list --porcelain 2>/dev/null | sed -n '1s/^worktree //p')
+  wts=$(git -C "$d" worktree list --porcelain 2>/dev/null | sed -n 's/^worktree //p' | sed 1d)
+  oldifs=$IFS
+  IFS=$nl
+  for w in $wts; do
+    IFS=$oldifs
+    case "$w" in
+      "$top"/*) show=${w#"$top"/} ;;
+      *)        show=$w ;;
+    esac
+    if [ ! -d "$w" ]; then
+      note "linked worktree registered at $show, but the folder is gone (parallel work 11)"
+      continue
+    fi
+    wbranch=$(git -C "$w" rev-parse --abbrev-ref HEAD 2>/dev/null)
+    wdirty=$(git -C "$w" status --porcelain | wc -l | tr -d ' ')
+    if [ "$wdirty" -gt 0 ]; then
+      note "linked worktree $show on $wbranch, $wdirty uncommitted path(s) (parallel work 11)"
+    else
+      note "linked worktree $show on $wbranch (parallel work 11)"
+    fi
+  done
+  IFS=$oldifs
+
+  unmerged=$(git -C "$d" branch --no-merged HEAD --format='%(refname:short)' 2>/dev/null)
+  if [ -n "$unmerged" ]; then
+    count=$(printf '%s\n' "$unmerged" | wc -l | tr -d ' ')
+    note "$count local branch(es) not merged into $branch: $(printf '%s\n' "$unmerged" | tr '\n' ' ' | sed 's/ $//')"
+  fi
 
   email=$(git -C "$d" config --local --get user.email)
   if [ -z "$email" ]; then
@@ -83,3 +135,5 @@ done
 
 echo
 echo "audit: $repos repositories, $flagged with findings (not fetched; see header)"
+[ "$linked" -gt 0 ] && echo "audit: $linked folder(s) here are linked worktrees, listed under their repositories"
+exit 0

@@ -1,5 +1,5 @@
 #!/bin/sh
-# git-governance self-test 1.1: the hook kit and adopt.sh.
+# git-governance self-test 1.2: the hook kit, adopt.sh and the audit's worktree report.
 # USAGE:  sh tests/selftest.sh
 # OUTPUT: one PASS or FAIL line per case; exit 1 if any case fails.
 # Builds throwaway repositories under a temporary directory (honours TMPDIR) and runs
@@ -209,6 +209,64 @@ label="it keeps them and gets only a profile";           expect_ok   test "$(git
 mkdir "$ws/old/sub"
 why="inside another repository"
 label="adopt refuses a folder inside a repository";      expect_fail adopt "$ws/old/sub" --identity-from "$ws/idsrc"
+
+# ---- parallel work: the hooks in a linked worktree ----
+newrepo wt
+git worktree add -q .worktrees/a -b task/a
+cd .worktrees/a || exit 2
+why="commit-msg:"
+label="a commit in a linked worktree is checked";        expect_fail commit "Add a line
+
+Co-Authored-By: Claude <noreply@anthropic.com>"
+git reset -q
+label="a good commit in a linked worktree is accepted";  expect_ok   commit "Add a line on the task branch"
+git push -q origin task/a 2>/dev/null
+git commit -q --amend -m "Rewrite a pushed task commit"
+why="pre-push REJECT"
+label="a push from a linked worktree is checked";        expect_fail git push --force origin task/a
+
+# ---- parallel work: the audit ----
+ws2="$work/ws2"
+mkdir "$ws2"
+git init -q -b main "$ws2/p"
+cd "$ws2/p" || exit 2
+git config user.name selftest
+git config user.email 1+selftest@users.noreply.github.com
+git config commit.gpgsign false
+git config core.autocrlf false
+echo one > a.txt
+echo '.worktrees/' > .gitignore
+git add a.txt .gitignore
+git commit -q -m "Add the first file"
+git worktree add -q .worktrees/a -b task/a
+git worktree add -q "$ws2/p-b" -b task/b
+echo two > .worktrees/a/b.txt
+git -C .worktrees/a add b.txt
+git -C .worktrees/a commit -q -m "Add a second file on the task branch"
+echo loose > "$ws2/p-b/c.txt"
+audit() { sh "$gov/tools/audit.sh" "$ws2"; }
+audit_has() { audit | grep -q -- "$1"; }
+audit_closed() { # the audit ran, and reports no worktree and no unmerged branch
+  out=$(audit)
+  printf '%s\n' "$out" | grep -q '^audit: 1 repositories' || return 1
+  ! printf '%s\n' "$out" | grep -q -e 'linked worktree' -e 'not merged'
+}
+label="the audit lists a nested linked worktree";        expect_ok   audit_has 'linked worktree \.worktrees/a on task/a '
+label="the audit lists a sibling one and its loose file"; expect_ok  audit_has 'p-b on task/b, 1 uncommitted path(s)'
+label="a sibling worktree is not counted as a repository"; expect_ok audit_has '^audit: 1 repositories'
+label="the audit lists a branch that is not merged";     expect_ok   audit_has '1 local branch(es) not merged into main: task/a$'
+git worktree add -q "$ws2/p-c" -b task/c
+rm -rf "$ws2/p-c"
+label="the audit lists a worktree whose folder is gone"; expect_ok   audit_has 'p-c, but the folder is gone'
+git worktree prune
+git branch -q -d task/c
+git merge -q --no-ff -m "Merge task a" task/a
+git worktree remove .worktrees/a
+git branch -q -d task/a
+rm "$ws2/p-b/c.txt"
+git worktree remove "$ws2/p-b"
+git branch -q -d task/b
+label="after the close the audit lists none of them";    expect_ok   audit_closed
 
 cd / && rm -rf "$work"
 echo
