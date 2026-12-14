@@ -1,5 +1,5 @@
 #!/bin/sh
-# git-governance self-test 1.2: the hook kit, adopt.sh and the audit's worktree report.
+# git-governance self-test 1.3: the hook kit, adopt.sh and the audit's worktree report.
 # USAGE:  sh tests/selftest.sh
 # OUTPUT: one PASS or FAIL line per case; exit 1 if any case fails.
 # Builds throwaway repositories under a temporary directory (honours TMPDIR) and runs
@@ -142,6 +142,31 @@ printf '%s\n' '^doc\.txt:' > .githooks/safety-allow
 git add doc.txt .githooks/safety-allow
 git commit -q -m "Add an allowed example path"
 label="allow-listed line is pushed";          expect_ok   git push origin HEAD
+
+# Binary files are read as bytes (kit 1.1): a picture's metadata or a saved .blend can
+# hold a home-folder path that a text-only scan never sees.
+binleak() { # binleak <label-text> <content>: commit it inside a binary file, expect the push refused, then revert
+  printf 'BIN\000\001\002%s\000tail' "$2" > leak.bin
+  git add leak.bin
+  git commit -q -m "Add a binary file that must not be published"
+  label="$1 inside a binary file is refused"
+  expect_fail git push origin HEAD
+  git reset -q --hard HEAD~1
+}
+why="public-safety: leak.bin:binary"
+binleak "Windows user-home path" "C:${bs}Users${bs}someone${bs}Documents"
+binleak "this machine's name"    "$(hostname | tr 'A-Z' 'a-z')"
+
+printf 'BIN\000\001\002ordinary bytes, version 100.2.3.4, time 12:30:45\000' > fine.bin
+git add fine.bin
+git commit -q -m "Add an ordinary binary file"
+label="ordinary binary file is pushed";       expect_ok   git push origin HEAD
+
+printf 'BIN\000see C:%sUsers%ssomeone%sDocuments\000' "$bs" "$bs" "$bs" > kept.bin
+printf '%s\n%s\n' '^doc\.txt:' '^kept\.bin:binary:' > .githooks/safety-allow
+git add kept.bin .githooks/safety-allow
+git commit -q -m "Add an allowed binary file"
+label="allow-listed binary file is pushed";   expect_ok   git push origin HEAD
 
 # ---- adopt.sh ----
 adopt() { sh "$gov/tools/adopt.sh" "$@"; }

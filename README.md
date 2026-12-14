@@ -3,7 +3,7 @@
 One set of git rules for a workspace of unrelated repositories, the hooks that enforce
 the parts a machine can check, and an audit that shows where each repository stands.
 
-Status: baseline version 1.1, ratified 2026-12-01. Kit version 1.0. Audit version 1.1.
+Status: baseline version 1.1, ratified 2026-12-01. Kit version 1.1. Audit version 1.1.
 
 | Path | What it is |
 |---|---|
@@ -38,7 +38,9 @@ printing the commands that remain. What is left for a person or an agent:
    gate command, who pushes.
 2. Stage the new files by path and commit them.
 3. Settle each scan finding: fix the file, or add a line to `.githooks/safety-allow`
-   with the reason beside it in the profile.
+   with the reason beside it in the profile. The scan reads binary files too (pictures,
+   video, saved project files), as bytes, and reports them as `<path>:binary`; a line
+   matching `<path>:binary:` allows one.
 4. In a repository whose changes go through plans, take this one through the plan that
    will own `.githooks/` and `docs/GOVERNANCE.md`.
 
@@ -51,7 +53,7 @@ A repository that already has working hooks keeps them: the script leaves
 
 ## Running the checks
 
-    sh tests/selftest.sh              # the kit, adopt.sh and the audit do what they say, 66 cases
+    sh tests/selftest.sh              # the kit, adopt.sh and the audit do what they say, 70 cases
     sh tools/audit.sh                 # every repository beside this one
     sh tools/audit.sh /path/to/dir    # every repository in another folder
 
